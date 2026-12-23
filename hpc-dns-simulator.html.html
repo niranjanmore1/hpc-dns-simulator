@@ -1,0 +1,147 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>HPC Split-Horizon DNS Network Simulator</title>
+<meta name="claude:search" content="A simulated network operations console for an HPC cluster with split-horizon BIND9 DNS. Users run scenarios, watch animated packets, inspect headers, edit zones and device addresses, and type simulated commands.">
+<style>
+:root{color-scheme:dark;--bg:#07111f;--pn:#0d1b30;--ln:#213654;--tx:#dbe8f8;--mu:#8ba3c2}
+*{box-sizing:border-box}html,body{height:100%}body{margin:0;background:var(--bg);color:var(--tx);font:12px/1.35 system-ui,sans-serif;padding:6px;display:flex;flex-direction:column;gap:5px;overflow:hidden}
+h1{font-size:15px;margin:0 8px 0 0}
+button,select,input,textarea{background:#13284a;color:var(--tx);border:1px solid var(--ln);border-radius:4px;padding:2px 7px;font:inherit}
+button{cursor:pointer}button:hover{border-color:#4ea1ff}button.on{background:#1d4ed8}textarea,#con,pre{font:11px ui-monospace,monospace}textarea{width:100%;height:110px}
+.r{display:flex;flex-wrap:wrap;gap:4px;align-items:center}#ctl{display:contents}
+.k{display:grid;grid-template-columns:repeat(12,1fr);gap:4px}.k div{background:var(--pn);border-left:3px solid #4ea1ff;padding:2px 6px}.k b{display:block;font-size:14px}
+main{flex:1;min-height:0;display:grid;grid-template:minmax(0,1.8fr) minmax(0,1fr)/minmax(0,1fr) 300px;gap:5px}
+section{background:var(--pn);border:1px solid var(--ln);border-radius:6px;padding:6px;min-width:0;min-height:0;display:flex;flex-direction:column;gap:4px}
+.pane{flex:1;min-height:0;overflow:auto}[hidden]{display:none!important}
+svg{width:100%;touch-action:none;background:#050c17}#net{flex:1;min-height:0}svg text{fill:var(--tx);font-size:11px;text-anchor:middle}
+table{border-collapse:collapse;width:100%;white-space:nowrap}td,th{padding:1px 6px;border-bottom:1px solid var(--ln);text-align:left}th{position:sticky;top:0;background:var(--pn)}
+pre{white-space:pre-wrap;margin:4px 0}label{display:grid;grid-template-columns:80px 1fr;margin:2px 0;align-items:center}
+.split{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:6px;height:100%}.split>*{overflow:auto;min-height:0}
+.col{display:flex;flex-direction:column;gap:4px;height:100%}
+@media(max-width:900px),(max-height:560px){body{overflow:auto;height:auto}main{display:flex;flex-direction:column}main section{height:420px;flex:none}.k{grid-template-columns:repeat(4,1fr)}}
+</style></head><body>
+<div class="r"><h1>HPC Split-Horizon DNS Simulator</h1><span style="color:var(--mu)">simulated traffic</span><div id="ctl"></div></div>
+<div class="r">Scenario <select id="scn"></select><button id="run">Run</button> Speed <input id="spd" type="range" min=".25" max="5" step=".25" value="1" style="width:90px"><span id="sv">1x</span> Loss % <input id="loss" type="number" min="0" max="100" value="0" style="width:52px"> Source <select id="src"></select> Target <input id="dst" value="compute01.hpc.cluster" list="dl"><datalist id="dl"></datalist><select id="act"></select> Count <input id="cnt" type="number" value="1" min="1" max="20" style="width:48px"><button id="send">Send</button></div>
+<div class="k" id="kpi"></div>
+<main>
+<section><div class="r"><b>Topology</b><button id="zi">Zoom in</button><button id="zo">Zoom out</button><button id="lay">Auto layout</button><button id="full">Fullscreen</button></div><svg id="net" viewBox="0 0 1100 560"></svg></section>
+<section style="grid-row:span 2"><div class="r" data-g="s"><button data-t="tdev" class="on">Device</button><button data-t="tch">Charts</button><button data-t="tcfg">Config</button></div>
+<div class="pane" data-p="s" id="tdev"><div id="dev">Select a device.</div></div>
+<div class="pane" data-p="s" id="tch" hidden><div id="chart"></div><div id="jobs"></div></div>
+<div class="pane" data-p="s" id="tcfg" hidden>Records: name, IP, TTL<br>Internal zone<textarea id="zint" style="height:200px"></textarea>External zone<textarea id="zext" style="height:55px"></textarea>Internal ACL<input id="acl" value="192.168.100. 192.168.110. 10.8.0." style="width:100%"><div class="r"><button id="chk">Validate and apply</button><span id="cm"></span></div></div></section>
+<section><div class="r" data-g="b"><button data-t="tpk" class="on">Packets</button><button data-t="tcon">Console</button><button data-t="exs">Export</button></div>
+<div class="pane" data-p="b" id="tpk"><div class="col"><input id="pf" placeholder="Filter: IP, host, protocol, status"><div class="split" style="flex:1;min-height:0"><div><table id="pk"></table></div><div id="in"><pre>Click a packet to see headers.</pre></div></div></div></div>
+<div class="pane" data-p="b" id="tcon" hidden><div class="col"><div class="r"><input id="lf" placeholder="Search logs"><label style="display:inline"><input id="auto" type="checkbox" checked> Auto-scroll</label><button id="lx">Export logs</button></div><div id="con" style="flex:1;min-height:0;overflow:auto"></div><div class="r"><input id="cmd" style="flex:1" placeholder="dig @192.168.100.53 login.hpc.cluster  (or: help)"><button id="go">Execute</button></div></div></div>
+<div class="pane" data-p="b" id="exs" hidden><textarea id="ex" style="height:100%" placeholder="Use Export report or Export logs."></textarea></div></section>
+</main>
+<script>
+function tab(id){const b=document.querySelector(`[data-t="${id}"]`),g=b.parentNode.dataset.g;b.parentNode.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x==b));document.querySelectorAll(`[data-p="${g}"]`).forEach(p=>p.hidden=p.id!=id)}
+const $=i=>document.getElementById(i),el=(t,a={})=>{const e=document.createElementNS('http://www.w3.org/2000/svg',t);for(const k in a)e.setAttribute(k,a[k]);return e};
+const RAW='master01,100.11,300,80;master02,100.12,400,80;storage,100.20,500,80;dns,100.53,130,230;compute01,100.31,70,420;compute02,100.32,170,420;compute03,100.33,270,420;compute04,100.34,370,420;compute05,100.35,470,420;fw,100.1,600,280;login,110.10,700,110;vpngw,110.20,700,280;sshgw,110.30,700,440;researcher01,113.101,1000,70;researcher02,113.102,1000,170;client,113.110,1000,270;intruder,113.200,1000,370;vpnuser,113.120,1000,470';
+const COL={dns:'#3b82f6',ok:'#22c55e',ssh:'#a855f7',vpn:'#f97316',job:'#06b6d4',nfs:'#eab308',net:'#e2e8f0',bad:'#ef4444'};
+let N,flows,pk,logs,st,cache,jobs,seed,now,paused,fwOn=true,vpn=false,sel,zoom=1,pid;
+const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+const ip=n=>N[n].ip,zoneOf=n=>N[n].z,byIp=a=>Object.keys(N).find(n=>ip(n)==a);
+function reset(){N={};RAW.split(';').forEach((s,i)=>{const[n,a,x,y]=s.split(','),z=a.startsWith('100.')?0:a.startsWith('110.')?1:2;N[n]={ip:(z<2?'192.168.':'203.0.')+a,z,x:+x,y:+y,up:true,tx:0,rx:0,i}});
+flows=[];pk=[];logs=[];cache={};jobs=[];seed=7;now=0;paused=false;pid=0;fwOn=true;vpn=false;sel=null;
+st={q:0,ok:0,fail:0,block:0,ssh:0,lost:0,sent:0,int:0,ext:0,lat:[],bytes:[]};
+$('zint').value=Object.keys(N).filter(n=>N[n].z==0&&n!='fw').concat('login').map(n=>n+'.hpc.cluster '+ip(n)+' 60').join('\n')+'\nsubmit.hpc.cluster 192.168.110.10 60';
+$('zext').value='login.hpc.cluster 203.0.113.10 60\nsubmit.hpc.cluster 203.0.113.10 60';
+log('INFO','Network reset');draw();panel();ui()}
+function log(t,m){logs.push(`${(now/1000).toFixed(2)}s [${t}] ${m}`);if(logs.length>400)logs.shift();cons()}
+function cons(){const c=$('con');c.textContent='';logs.filter(l=>l.toLowerCase().includes($('lf').value.toLowerCase())).forEach(l=>{const d=document.createElement('div');d.textContent=l;c.append(d)});if($('auto').checked)c.scrollTop=1e9}
+const zone=id=>$(id).value.split('\n').map(l=>l.trim().split(/\s+/)).filter(a=>a[1]);
+const effIp=s=>s=='vpnuser'&&vpn?'10.8.0.10':ip(s);
+const view=s=>$('acl').value.split(/\s+/).some(p=>p&&effIp(s).startsWith(p))?'internal':'external';
+function resolve(s,name,ptr){const v=view(s),k=v+name+ptr,c=cache[k];if(c&&c.exp>now)return{...c,v,hit:true};
+const r=zone(v=='internal'?'zint':'zext').find(a=>ptr?a[1]==name:a[0]==name.replace(/\.$/,''));
+const o={ans:r?(ptr?r[0]:r[1]):null,code:r?'NOERROR':'NXDOMAIN',exp:now+(r?+r[2]||60:10)*1000};cache[k]=o;return{...o,v,hit:false}}
+function H(a,b,p,o={}){return{a,b,p,c:COL.net,sp:'N/A',dp:'N/A',info:p,code:'OK',len:74,s:effIp(a),d:ip(b),...o}}
+function path(a,b,p,o={}){const s=o.s||effIp(a),d=o.d||ip(b),m={...o,s,d};return zoneOf(a)!=zoneOf(b)&&a!='fw'&&b!='fw'?[H(a,'fw',p,m),H('fw',b,p,m)]:[H(a,b,p,m)]}
+function start(h){flows.push({h,i:0,t:0})}
+function deny(s,t,why,p='TCP',dp=22){st.block++;log('DENIED',why);start([H(s,t,p,{c:COL.bad,dp,sp:50000,d:t=='dns'?'203.0.113.53':ip(t),drop:why,code:'DROPPED',info:why,b:t})])}
+function dns(s,name,ptr){if(!N[s].up)return log('ERROR',s+' is offline');st.q++;const sp=1024+(rnd()*60000|0),ext=view(s)=='external';st[ext?'ext':'int']++;
+const q={c:COL.dns,sp,dp:53,host:name,len:78,info:(ptr?'PTR ':'A ')+name,code:'QUERY',d:ext?'203.0.113.53':ip('dns')};log('INFO',`DNS query received from ${s}: ${name}`);
+if(!N.dns.up){st.fail++;log('ERROR','DNS server unavailable');let h=[];for(let i=1;i<=3;i++){h.push(...path(s,'dns','DNS/UDP',{...q,c:COL.bad,info:'Timeout, attempt '+i,code:'TIMEOUT'}))}start(h);return{code:'TIMEOUT'}}
+const r=resolve(s,name,ptr),ms=(r.hit?1:12)+(ext?20:2);log('ACL',`${ext?'External':'Internal'} client matched`);log('DNS',`${r.v} view, cache ${r.hit?'hit':'miss'}, ${r.code} ${r.ans||''} (${ms} ms)`);
+if(ext)log('NAT',`DNAT 203.0.113.53:53 → ${ip('dns')}:53, source preserved`);
+const go=path(s,'dns','DNS/UDP',q),back=path('dns',s,'DNS/UDP',{...q,c:r.ans?COL.ok:COL.bad,s:q.d,d:effIp(s),sp:53,dp:sp,len:94,code:r.code,info:'Response '+(r.ans||r.code)});
+back[back.length-1].arrive=()=>{st[r.ans?'ok':'fail']++;st.lat.push(ms);if(!r.ans&&ext)log('INFO','Warning: internal infrastructure is not exposed')};start([...go,...back]);return{...r,ms}}
+function target(t){const n=t.replace('.hpc.cluster','').replace('submit','login');return N[n]?n:byIp(t)||(t=='203.0.113.10'?'login':null)}
+function reach(s,t,port){const pub=view(s)=='external';if(!N[s].up||!N[t].up){log('ERROR',(N[s].up?t:s)+' is offline');return false}
+if(fwOn&&pub&&zoneOf(t)!=2&&!(t=='login'&&port==22)){deny(s,'fw',`Firewall blocked ${s} → ${t}:${port}`,'TCP',port);return false}return true}
+function conn(s,t,kind){const port=kind=='SSH'?22:kind=='UDP'?5000:80;if(!reach(s,t,port))return;
+const pub=view(s)=='external'&&t=='login',o={sp:1024+(rnd()*60000|0),dp:port,c:kind=='SSH'?COL.ssh:COL.net};if(pub){o.d='203.0.113.10';log('NAT',`203.0.113.10:${port} → ${ip('login')}:${port}`)}
+const seq=kind=='UDP'?['datagram']:['SYN','SYN-ACK','ACK'].concat(kind=='SSH'?['key exchange','authentication','encrypted session']:[]);
+const h=seq.flatMap((m,i)=>{const rev=i==1||i==4;return path(rev?t:s,rev?s:t,kind,{...o,info:m,...(rev?{s:o.d||ip(t),d:effIp(s),sp:port,dp:o.sp}:{})})});
+if(kind=='SSH')h[h.length-1].arrive=()=>{st.ssh++;log('SSH','Secure session established')};start(h)}
+function simple(s,t,kind){if(!reach(s,t,0))return;const o={c:COL.net};
+if(kind=='ARP'){if(zoneOf(s)!=zoneOf(t))return log('ERROR','ARP does not cross subnets; target the gateway (fw)')}
+if(kind=='Traceroute')log('INFO',`traceroute: ${zoneOf(s)!=zoneOf(t)?'1 '+ip('fw')+', 2 ':'1 '}${ip(t)}`);
+start([...path(s,t,kind=='ARP'?'ARP':'ICMP',{...o,info:kind=='ARP'?'Who has '+ip(t):'Echo request'}),...path(t,s,kind=='ARP'?'ARP':'ICMP',{...o,info:kind=='ARP'?ip(t)+' is at '+mac(t):'Echo reply'})])}
+function vpnOn(){if(!N.vpngw.up||!N.vpnuser.up)return log('ERROR','VPN unavailable');const o={c:COL.vpn,sp:51000,dp:1194,d:'203.0.113.20'};log('NAT','203.0.113.20:1194 → '+ip('vpngw')+':1194');
+const h=[...path('vpnuser','vpngw','VPN',{...o,info:'Authenticate'}),...path('vpngw','vpnuser','VPN',{c:COL.vpn,info:'Tunnel established, 10.8.0.10',sp:1194,dp:51000})];h[h.length-1].arrive=()=>{vpn=true;log('VPN','Authentication successful, assigned 10.8.0.10');panel()};start(h)}
+function job(s){if(view(s)=='external')return deny(s,'fw','Job submission requires VPN or an internal host');if(!N.login.up||!N.master01.up)return log('ERROR','Scheduler path unavailable');
+const c=[1,2,3,4,5].map(i=>'compute0'+i).find(n=>N[n].up&&!jobs.some(j=>j.node==n&&!/Completed|Failed/.test(j.state))),j={id:jobs.length+101,node:c,state:'Submitted'};jobs.push(j);log('SLURM',`Job ${j.id} submitted`);
+if(!c){j.state='Pending';return log('SLURM','No free compute node; job stays pending')}
+const o={c:COL.job,dp:6817},h=[...path(s,'login','SLURM',o),...path('login','master01','SLURM',o),...path('master01',c,'SLURM',o),...path(c,'storage','NFS',{c:COL.nfs,dp:2049,info:'READ input',len:1500}),...path('storage',c,'NFS',{c:COL.nfs,sp:2049,info:'DATA 100%',len:65000}),...path(c,'master01','SLURM',{...o,info:'job complete'})];
+const at=(n,x)=>h.find(y=>y.b==n&&!y.arrive).arrive=()=>{j.state=x;log('SLURM',`Job ${j.id} ${x}${x=='Scheduled'?' on '+c:''}`)};at('login','Pending');at('master01','Scheduled');at(c,'Running');h[h.length-1].arrive=()=>{j.state='Completed';log('SLURM',`Job ${j.id} Completed`)};h.forEach(y=>y.job=j);start(h)}
+function nfs(c){if(!reach(c,'storage',2049))return;const o={c:COL.nfs,dp:2049};start([...path(c,'storage','NFS',{...o,info:'READ request'}),...[25,50,75,100].flatMap(p=>path('storage',c,'NFS',{c:COL.nfs,sp:2049,info:`DATA ${p}%`,len:32768}))])}
+function act(a,s,t){const name=$('dst').value.trim();if(a=='DNS lookup')return dns(s,name);if(a=='Reverse DNS')return dns(s,name,true);if(a=='VPN')return vpnOn();if(a=='Job')return job(s);if(a=='NFS')return nfs(s);
+if(!t)return log('ERROR','Unknown target '+name);if(a=='Interface failure'){N[t].up=!N[t].up;log(N[t].up?'INFO':'ERROR',`${t} interface ${N[t].up?'recovered':'failed'}`);return draw()}
+if(['SSH','TCP handshake','UDP'].includes(a))return conn(s,t,a.split(' ')[0]=='TCP'?'TCP':a);if(a=='NAT'){if(view(s)!='external')return log('ERROR','Choose an external source');return conn(s,'login','SSH')}
+if(a=='Firewall test')return reach(s,t,80)&&conn(s,t,'TCP');simple(s,t,a=='ARP'?'ARP':a)}
+const SC={'1 Internal DNS':()=>dns('master01','compute01.hpc.cluster'),'2 External DNS':()=>dns('researcher01','login.hpc.cluster'),'3 Unauthorized DNS':()=>dns('researcher01','compute01.hpc.cluster'),'4 VPN authentication':vpnOn,'5 SSH connection':()=>conn('researcher01','login','SSH'),'6 Slurm job':()=>job('master02'),'7 Cache hit and miss':()=>{cache={};dns('master01','storage.hpc.cluster');dns('master01','storage.hpc.cluster');log('INFO','Run again after the TTL to see expiry')},'8 DNS failure':()=>{N.dns.up=false;draw();dns('master01','login.hpc.cluster');log('INFO','Use Restart DNS to recover')},'9 Direct IP access':()=>conn('intruder','compute01','TCP'),'10 NFS storage':()=>{nfs('compute01');nfs('compute02')}};
+const mac=n=>'02:42:ac:10:00:'+(N[n].i+10).toString(16).padStart(2,'0');
+function record(h,status){const p={n:++pid,t:(now/1000).toFixed(2),...h,status};pk.push(p);if(pk.length>300)pk.shift();st.sent++;st.bytes.push([now,h.len]);N[h.a].tx++;if(status=='Delivered')N[h.b].rx++;table()}
+function table(){const f=$('pf').value.toLowerCase();$('pk').innerHTML='<tr><th>No.<th>Time<th>Source<th>Destination<th>Protocol<th>Length<th>Information<th>Status</tr>';
+pk.filter(p=>[p.s,p.d,p.p,p.host,p.info,p.status].join(' ').toLowerCase().includes(f)).slice(-60).reverse().forEach(p=>{const r=$('pk').insertRow();[p.n,p.t,p.s,p.d,p.p,p.len,p.info,p.status].forEach(v=>r.insertCell().textContent=v);r.style.cursor='pointer';r.onclick=()=>$('in').firstChild.textContent=`Packet ${p.n} (simulated)\nEthernet: ${mac(p.a)} → ${mac(p.b)}\nIP: ${p.s} → ${p.d}, TTL 64\n${p.p}: source port ${p.sp}, destination port ${p.dp}\n${p.host?'DNS: '+p.host+', response code '+p.code+'\n':''}Stage: ${p.a} → ${p.b}, ${p.status}`})}
+function draw(){const s=$('net');s.innerHTML='';s.setAttribute('viewBox',`0 0 ${1100/zoom} ${560/zoom}`);[['Internal 192.168.100.0/24',5,540],['DMZ 192.168.110.0/24',635,190],['External 203.0.113.0/24',905,190]].forEach(([t,x,w])=>{s.append(el('rect',{x,y:5,width:w,height:550,fill:'none',stroke:'#213654'}));const l=el('text',{x:x+w/2,y:24});l.textContent=t;s.append(l)});
+for(const n in N){const a=N[n],h=a.z==0?N.dns:N.fw;const to=n=='dns'?N.fw:n=='fw'?null:h;if(to)s.append(el('line',{x1:a.x,y1:a.y,x2:to.x,y2:to.y,stroke:'#1d3a63'}))}
+for(const n in N){const a=N[n],g=el('g',{transform:`translate(${a.x},${a.y})`,style:'cursor:pointer',tabindex:0});g.append(el('rect',{x:-22,y:-20,width:44,height:34,rx:n=='dns'?17:5,fill:'#13284a',stroke:a.up?'#22c55e':'#ef4444','stroke-width':sel==n?4:2}));
+[[n=='fw'?'FW':n=='dns'?'DNS':n[0].toUpperCase(),2],[n,28],[ip(n),40],[a.up?'● online':'● offline',52]].forEach(([t,y],i)=>{const e=el('text',{y});e.textContent=t;if(i==3)e.style.fill=a.up?'#22c55e':'#ef4444';g.append(e)});
+g.onpointerdown=e=>{sel=n;panel();const m=s.getScreenCTM().inverse(),mv=v=>{const p=new DOMPoint(v.clientX,v.clientY).matrixTransform(m);a.x=p.x;a.y=p.y;draw()},up=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',up)};addEventListener('pointermove',mv);addEventListener('pointerup',up);draw()};g.onkeydown=e=>{if(e.key=='Enter'){sel=n;panel()}};s.append(g)}
+s.append(el('g',{id:'pl'}))}
+function anim(){const g=$('pl');g.innerHTML='';for(const f of flows){const h=f.h[f.i],a=N[h.a],b=N[h.b],x=a.x+(b.x-a.x)*f.t,y=a.y+(b.y-a.y)*f.t,c=h.lost||h.drop&&f.t>.8?COL.bad:h.c;
+g.append(el('line',{x1:a.x,y1:a.y,x2:b.x,y2:b.y,stroke:c,'stroke-width':2}),el('circle',{cx:x,cy:y,r:h.drop&&f.t>.8?14:6,fill:c}));const t=el('text',{x,y:y-10});t.textContent=`${h.s}:${h.sp} → ${h.d}:${h.dp} ${h.p}`;g.append(t)}}
+let last=0;function tick(t){const dt=Math.min(t-last,50);last=t;if(!paused&&flows.length){const k=dt*+$('spd').value;now+=k;flows.forEach(f=>f.t+=k/900);advance()}anim();requestAnimationFrame(tick)}
+function advance(){let ch=false;flows=flows.filter(f=>{if(f.t<1)return true;const h=f.h[f.i],lost=rnd()*100<+$('loss').value;ch=true;
+const off=!N[h.b].up&&h.code!='TIMEOUT';record(h,h.drop?'Blocked':h.code=='TIMEOUT'?'Timeout':lost||off?'Lost':'Delivered');
+if(lost||off){st.lost++;log('ERROR',`Packet ${pid} lost ${h.a} → ${h.b}`)}if(lost||off||h.drop){if(h.job){h.job.state='Failed'}return false}h.arrive&&h.arrive();f.t=0;return++f.i<f.h.length});if(ch)ui()}
+function ui(){const L=st.lat,c=Object.values(N),hit=logs.filter(l=>l.includes('cache hit')).length,res=logs.filter(l=>l.includes('cache ')).length,by=st.bytes.filter(b=>b[0]>now-5000).reduce((s,b)=>s+b[1],0);
+$('kpi').innerHTML=Object.entries({'DNS queries':st.q,'Resolved':st.ok,'Failed':st.fail,'Blocked':st.block,'VPN sessions':+vpn,'SSH sessions':st.ssh,'Cache hit rate':(res?Math.round(100*hit/res):0)+'%','Avg DNS latency':(L.length?(L.reduce((a,b)=>a+b)/L.length).toFixed(1):0)+' ms','Compute online':c.filter((n,i)=>Object.keys(N)[i].startsWith('compute')&&n.up).length,'Running jobs':jobs.filter(j=>j.state=='Running').length,'Throughput':(by*8/5000).toFixed(1)+' kbps','Packet loss':(st.sent?(100*st.lost/st.sent).toFixed(1):0)+'%'}).map(([k,v])=>`<div>${k}<b>${v}</b></div>`).join('');
+const bar=(t,v,m,col)=>`<div>${t}: ${v}<div style="height:6px;background:${col};width:${m?100*v/m:0}%"></div></div>`;
+$('chart').innerHTML=`Latency per query (ms)<svg viewBox="0 0 300 50"><polyline fill="none" stroke="#4ea1ff" points="${L.slice(-30).map((v,i)=>i*10+','+(48-v)).join(' ')}"/></svg>`+bar('Internal queries',st.int,st.q,COL.dns)+bar('External queries',st.ext,st.q,COL.vpn)+bar('Delivered packets',pk.filter(p=>p.status=='Delivered').length,pk.length,COL.ok)+bar('Blocked packets',pk.filter(p=>p.status=='Blocked').length,pk.length,COL.bad);
+$('jobs').textContent=jobs.slice(-5).map(j=>`Job ${j.id}: ${j.state} ${j.node||''}`).join(' | ')}
+function panel(){const d=$('dev');if(!sel){d.textContent='Select a device.';return}const n=sel,a=N[n],gw=ip('fw').replace(/100\.1$/,'')+['100.1','110.1'][a.z],g=a.z<2?gw:'203.0.113.1',peers=Object.keys(N).filter(m=>N[m].z==a.z&&m!=n);
+d.innerHTML=`<label>Hostname<b>${n}</b></label><label>IPv4<input id="eip" value="${a.ip}"></label><div class="r"><button id="sip">Save address</button><button id="tog">${a.up?'Disable':'Enable'}</button><button id="rs">Restart</button></div><pre></pre>`;
+d.querySelector('pre').textContent=`Mask 255.255.255.0\nGateway ${n=='fw'?'upstream':g}\nDNS ${a.z<2?ip('dns'):'203.0.113.53'}, secondary none\nMAC ${mac(n)}, interface eth0${n=='fw'?' (also 192.168.110.1, 203.0.113.1)':''}\nOS ${n=='fw'?'pfSense (sample)':'Ubuntu 24.04 (sample)'}\nServices ${n=='dns'?'named :53':n=='storage'?'nfsd :2049':n.startsWith('compute')?'slurmd :6818':n.startsWith('master')?'slurmctld :6817':n=='login'?'sshd :22':'network'}\nCPU ${a.up?5+flows.length*7%90:0}%, memory ${a.up?30+a.i:0}% (simulated)\nPackets sent ${a.tx}, received ${a.rx}\nRoutes: local /24 on eth0; default via ${g}\nARP:\n${peers.map(m=>' '+ip(m)+' '+mac(m)).join('\n')}\nActive: ${flows.filter(f=>f.h[f.i].a==n||f.h[f.i].b==n).map(f=>f.h[f.i].p).join(', ')||'none'}`;
+$('sip').onclick=()=>{const v=$('eip').value.trim(),pre=a.ip.replace(/\d+$/,''),o=v.split('.');const e=o.length!=4||o.some(x=>!/^\d+$/.test(x)||x>255)?'Invalid IPv4':!v.startsWith(pre)||/\.(0|255)$/.test(v)?`Must be a host in ${pre}0/24`:byIp(v)&&byIp(v)!=n?'Duplicate of '+byIp(v):'';if(e)return log('ERROR',e);
+$('zint').value=$('zint').value.split(a.ip+' ').join(v+' ');a.ip=v;cache={};log('INFO',`${n} address set to ${v}`);draw();panel()};
+$('tog').onclick=()=>{a.up=!a.up;log('INFO',`${n} ${a.up?'enabled':'disabled'}`);draw();panel();ui()};$('rs').onclick=()=>{a.up=false;draw();setTimeout(()=>{a.up=true;log('INFO',n+' restarted');draw();panel()},1000)}}
+function command(c){const w=c.trim().split(/\s+/),x=w[w.length-1],s=$('src').value;log('CMD',s+'$ '+c);
+if(w[0]=='dig'||w[0]=='nslookup'){const r=dns(s,x);if(r)log('OUT',`status: ${r.code}; ${x} ${r.ans?'IN A '+r.ans:''}; SERVER ${view(s)=='external'?'203.0.113.53':ip('dns')}`)}
+else if(c=='rndc flush'){cache={};log('DNS','Cache flushed')}else if(w[0]=='named-checkconf'||w[0]=='named-checkzone')$('chk').click();
+else if(c=='systemctl status named')log('OUT','named.service: '+(N.dns.up?'active (running)':'inactive (dead)'));else if(w[0]=='ssh')conn(s,'login','SSH');
+else if(w[0]=='sinfo')log('OUT',[1,2,3,4,5].map(i=>`compute0${i} ${N['compute0'+i].up?jobs.some(j=>j.node=='compute0'+i&&j.state=='Running')?'alloc':'idle':'down'}`).join(', '));
+else if(w[0]=='squeue')log('OUT',jobs.filter(j=>!/Completed|Failed/.test(j.state)).map(j=>j.id+' '+j.state).join(', ')||'queue empty');else if(w[0]=='sbatch')job(s);
+else if(w[0]=='ping'||w[0]=='traceroute'){const t=target(x);t?simple(s,t,w[0]=='ping'?'Ping':'Traceroute'):log('ERROR','Unknown host')}else log('OUT','Commands: dig, nslookup, rndc flush, named-checkconf, named-checkzone, systemctl status named, ssh, sinfo, squeue, sbatch job.sh, ping, traceroute')}
+const BT={Start:()=>{paused=false;if(!flows.length)SC[$('scn').value]()},Pause:()=>paused=true,Resume:()=>paused=false,Stop:()=>{flows=[];paused=false;log('INFO','Stopped')},Reset:reset,Step:()=>{paused=true;flows.forEach(f=>f.t=1);advance()},
+'Random traffic':()=>{const k=Object.keys(N).filter(n=>n!='fw'&&n!='dns');for(let i=0;i<5;i++)dns(k[rnd()*k.length|0],['login','compute01','storage','master01'][rnd()*4|0]+'.hpc.cluster')},
+'Clear packets':()=>{pk=[];table();ui()},'Flush DNS cache':()=>{cache={};log('DNS','Cache flushed')},'Restart DNS':()=>{N.dns.up=false;draw();log('DNS','named restarting');setTimeout(()=>{N.dns.up=true;cache={};log('DNS','named running');draw()},1200)},
+'Toggle firewall':()=>{fwOn=!fwOn;log('INFO','Firewall '+(fwOn?'enabled':'disabled'))},'Connect/disconnect VPN':()=>{if(vpn){vpn=false;cache={};log('VPN','Disconnected');ui()}else vpnOn()},
+'Export report':()=>out(JSON.stringify({simulated:true,time:now,stats:st,jobs,packets:pk.map(({arrive,job,...p})=>p),logs},null,1))};
+function out(t){tab('exs');$('ex').value=t;$('ex').select()}
+for(const k in BT){const b=document.createElement('button');b.textContent=k;b.onclick=BT[k];$('ctl').append(b)}
+reset();
+const opt=(i,a)=>a.forEach(v=>$(i).add(new Option(v)));opt('scn',Object.keys(SC));opt('src',Object.keys(N));opt('act',['DNS lookup','Reverse DNS','Ping','Traceroute','ARP','TCP handshake','UDP','SSH','VPN','Firewall test','NAT','Interface failure','Job','NFS']);
+Object.keys(N).forEach(n=>$('dl').append(new Option(n+'.hpc.cluster')));
+$('run').onclick=()=>{paused=false;SC[$('scn').value]()};$('send').onclick=()=>{for(let i=0;i<Math.min(20,+$('cnt').value);i++)act($('act').value,$('src').value,target($('dst').value.trim()))};
+$('spd').oninput=()=>$('sv').textContent=$('spd').value+'x';$('pf').oninput=table;$('lf').oninput=cons;$('lx').onclick=()=>out(logs.join('\n'));
+$('go').onclick=()=>{command($('cmd').value);$('cmd').value=''};$('cmd').onkeydown=e=>{if(e.key=='Enter')$('go').click()};
+$('chk').onclick=()=>{const bad=['zint','zext'].flatMap(zone).filter(a=>!/^[\w.-]+$/.test(a[0])||!/^(\d{1,3}\.){3}\d{1,3}$/.test(a[1])||a[1].split('.').some(x=>x>255)||!(+a[2]>0));
+const leak=zone('zext').some(a=>!/^(login|submit)\./.test(a[0]));cache={};$('cm').textContent=bad.length?'Error in: '+bad[0].join(' '):leak?'Warning: external zone exposes internal names':'Configuration OK, applied';log('DNS',$('cm').textContent)};
+$('zi').onclick=()=>{zoom=Math.min(2,zoom*1.2);draw()};$('zo').onclick=()=>{zoom=Math.max(.6,zoom/1.2);draw()};$('lay').onclick=()=>{RAW.split(';').forEach(s=>{const[n,,x,y]=s.split(',');N[n].x=+x;N[n].y=+y});zoom=1;draw()};
+$('full').onclick=()=>$('net').requestFullscreen?.().catch(()=>log('ERROR','Fullscreen is blocked here'));
+document.querySelectorAll('[data-t]').forEach(x=>x.onclick=()=>{tab(x.dataset.t);cons()});$('net').addEventListener('pointerdown',()=>tab('tdev'));
+table();ui();requestAnimationFrame(tick);
+</script></body></html>
