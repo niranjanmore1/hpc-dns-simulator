@@ -144,4 +144,40 @@ $('zi').onclick=()=>{zoom=Math.min(2,zoom*1.2);draw()};$('zo').onclick=()=>{zoom
 $('full').onclick=()=>$('net').requestFullscreen?.().catch(()=>log('ERROR','Fullscreen is blocked here'));
 document.querySelectorAll('[data-t]').forEach(x=>x.onclick=()=>{tab(x.dataset.t);cons()});$('net').addEventListener('pointerdown',()=>tab('tdev'));
 table();ui();requestAnimationFrame(tick);
-</script></body></html>
+</script><style>
+body.light{color-scheme:light;--bg:#eef3fa;--pn:#fff;--ln:#c3d1e5;--tx:#10233f;--mu:#4c6485}
+body.light :is(button,select,input,textarea){background:#e4edfa}body.light button.on{background:#bcd3ff}
+body.light svg{background:#f8fbff}body.light #net rect[rx]{fill:#dbe8f8}
+</style>
+<script>
+(()=>{
+const bar=document.querySelector('[data-g="s"]'),pane=document.createElement('div'),btn=document.createElement('button');
+btn.textContent='Tools';btn.dataset.t='ttl';bar.append(btn);btn.onclick=()=>tab('ttl');
+pane.className='pane';pane.id='ttl';pane.dataset.p='s';pane.hidden=true;bar.parentNode.append(pane);
+pane.innerHTML=`<b>Compare split-horizon views</b><div class="r"><input id="cn" value="login.hpc.cluster" list="dl"><button id="cb">Compare</button></div><pre id="co"></pre>
+<b>Add DNS record</b><div class="r"><select id="rz"><option value="zint">Internal</option><option value="zext">External</option></select><input id="rn" placeholder="name.hpc.cluster"><input id="ri" placeholder="IP address"><button id="ra">Add</button></div><pre id="rm"></pre>
+<b>Saved configuration (this browser)</b><div class="r"><button id="sv1">Save</button><button id="ld">Load</button></div>
+<p><b>Failure drill</b></p><div class="r"><button id="ch">Start random failures</button><button id="fix">Restore all</button></div>
+<pre>Shortcuts (outside text boxes): P pause or resume, S step, R run scenario.
+In the command box, Up and Down recall history.</pre>`;
+const add=(t,f)=>{const b=document.createElement('button');b.textContent=t;b.onclick=f;$('ctl').append(b)};
+add('Light/dark',()=>document.body.classList.toggle('light'));
+add('Download CSV',()=>{const k=['n','t','s','d','p','len','info','status'],a=document.createElement('a');
+a.href=URL.createObjectURL(new Blob([[k,...pk.map(p=>k.map(x=>p[x]))].map(r=>r.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(',')).join('\n')],{type:'text/csv'}));a.download='packets.csv';a.click();URL.revokeObjectURL(a.href)});
+$('cb').onclick=()=>{const n=$('cn').value.trim(),f=z=>zone(z).find(a=>a[0]==n)?.[1]||'NXDOMAIN';$('co').textContent=`Internal view: ${f('zint')}\nExternal view: ${f('zext')}`};
+$('ra').onclick=()=>{const z=$('rz').value,n=$('rn').value.trim(),i=$('ri').value.trim(),o=i.split('.');
+if(!/^[\w.-]+$/.test(n)||o.length!=4||o.some(x=>!/^\d{1,3}$/.test(x)||x>255))return $('rm').textContent='Enter a valid name and IPv4 address';
+if(zone(z).some(a=>a[0]==n))return $('rm').textContent='That name already exists in this zone';
+$(z).value+=`\n${n} ${i} 60`;$('chk').click();$('rm').textContent=$('cm').textContent};
+$('sv1').onclick=()=>{try{localStorage.setItem('dnssim',JSON.stringify(['zint','zext','acl'].map(i=>$(i).value)));log('INFO','Configuration saved')}catch(e){log('ERROR','Browser storage unavailable')}};
+$('ld').onclick=()=>{try{const v=JSON.parse(localStorage.getItem('dnssim'));if(!v)return log('ERROR','Nothing saved yet');['zint','zext','acl'].forEach((i,k)=>$(i).value=v[k]);$('chk').click()}catch(e){log('ERROR','Could not load configuration')}};
+let timer;const stop=()=>{clearInterval(timer);timer=null;$('ch').textContent='Start random failures'};
+$('ch').onclick=()=>{if(timer)return stop();$('ch').textContent='Stop random failures';timer=setInterval(()=>{const k=['dns','storage','master01','login','compute01','compute02','compute03'],n=k[Math.random()*k.length|0];N[n].up=!N[n].up;log(N[n].up?'INFO':'ERROR',`Drill: ${n} ${N[n].up?'recovered':'failed'}`);draw();ui()},4000)};
+$('fix').onclick=()=>{stop();Object.values(N).forEach(a=>a.up=true);log('INFO','All devices restored');draw();panel();ui()};
+const hist=[];let at=0;const c=$('cmd'),run=$('go').onclick;
+$('go').onclick=()=>{if(c.value.trim())hist.push(c.value);at=hist.length;run()};
+c.addEventListener('keydown',e=>{if(e.key!='ArrowUp'&&e.key!='ArrowDown')return;e.preventDefault();at=Math.max(0,Math.min(hist.length,at+(e.key=='ArrowUp'?-1:1)));c.value=hist[at]||''});
+addEventListener('keydown',e=>{if(e.ctrlKey||e.metaKey||e.altKey||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;const k=e.key.toLowerCase();if(k=='p')paused=!paused;else if(k=='s')BT.Step();else if(k=='r')$('run').click()});
+})();
+</script>
+</body></html>
